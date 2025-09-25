@@ -1,9 +1,9 @@
 import random
-from tqdm import tqdm
-import csv
+# from tqdm import tqdm
+# import csv
 
 # import time
-from typing import Protocol, Optional
+from typing import Protocol
 # random.seed(3) 
 
 # settings
@@ -136,7 +136,7 @@ class Card:
         return self.is_empty
 
 class Board:
-    points: int = 0 
+    cards_completed: int = 0 
 
     def __init__(self):
         self.board = self.generate_board()
@@ -166,6 +166,24 @@ class Board:
             return board_str
         except:
             return str(self.board)
+
+    def calculate_points(self) -> float:
+        # find out the number of completed columns
+        completed_columns = 0
+        for i in range(13):
+            col = [self.board[row][i] for row in range(4)]
+            ranks = [card.rank for card in col]
+            if len(set(ranks)) == 1 and not col[0].is_empty_card():
+                completed_columns += 1
+
+        # find number of rows that are completed 
+        completed_rows = 0
+        for row in self.board:
+            if row[12].is_completed:
+                completed_rows += 1
+
+        # this is where point tuning can happen
+        return self.cards_completed * 2 + completed_columns * 5 + completed_rows * 25
 
     def _set_card_positions(self, board: list[list[Card]]):
         for row_index, row in enumerate(board):
@@ -228,24 +246,6 @@ class Board:
         prev_rank = str(int(card.rank) - 1)
         return Card(card.suit, prev_rank)
 
-    def get_possible_moves(self) -> list[tuple[tuple[int, int], Card]]:
-        possible_moves: list[tuple[tuple[int, int], Card]] = []
-
-        for row in self.board:
-            for i, empty_card in enumerate(row):
-                if not empty_card.is_empty_card():
-                    continue
-
-                previous_card = row[i - 1] if i > 0 else None
-                if not previous_card:
-                    continue
-
-                next_card = self.get_next_card(previous_card)
-                if next_card:
-                    possible_moves.append((empty_card.get_position(), (next_card)))
-
-        return possible_moves
-    
     def find_card_pos(self, card: Card) -> tuple[int, int] | None:
         for r in self.board:
             for c in r:
@@ -253,26 +253,58 @@ class Board:
                     return c.get_position()
         return None
     
-    def move_card(self, card: Card, target_pos: tuple[int, int]) -> bool:
+    def get_card(self, row: int, column: int) -> Card:
+        if not (0 <= row < 4 and 0 <= column < 14):
+            raise IndexError("Row must be between 0 and 3, and column must be between 0 and 13.")
+        return self.board[row][column]
+    
+    def get_possible_moves(self) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+        possible_moves: list[tuple[tuple[int, int], tuple[int, int]]] = []
+
+        for row in self.board:
+            for i, empty_card in enumerate(row):
+                # ignore non-empty cards
+                if not empty_card.is_empty_card():
+                    continue
+
+                previous_card = row[i - 1] if i > 0 else None
+                # if there is no previous card, skip this empty card (shouldnt happen, but just in case)
+                if not previous_card:
+                    continue
+
+                should_be_next_card = self.get_next_card(previous_card)
+                if not should_be_next_card:
+                    continue
+                from_position = self.find_card_pos(should_be_next_card)
+                target_position = empty_card.get_position()
+                if not from_position:
+                    continue
+
+                if should_be_next_card:
+                    possible_moves.append((from_position, target_position))
+
+        return possible_moves
+    
+    def move_card(self, from_pos: tuple[int, int], target_pos: tuple[int, int]) -> float:
+        points_before_move = self.calculate_points()
+        from_row, from_column = from_pos
         target_row, target_column = target_pos
-        if not (0 <= target_row < 4 and 0 <= target_column < 14):
-            # print("Invalid target position. Must be within the board dimensions (4 rows, 13 columns).")
-            return False
+        if not (0 <= target_row < 4 and 0 <= target_column < 14) or not (0 <= from_row < 4 and 0 <= from_column < 14):
+            # print("Invalid from or target position. Must be within the board dimensions (4 rows, 13 columns).")
+            return -1
         
         target_card = self.board[target_row][target_column]
         if not target_card.is_empty_card():
             # print(f"Target position ({target_row}, {target_column}) is not empty. Cannot move {card} there.")
-            return False
+            return -1
         
-        card_pos = self.find_card_pos(card)
-        if not card_pos: # will never be None, but just in case, maybe remove this check later
-            # print(f"Card {card} not found on the board.")
-            return False
-        
-        # move is successful ->
 
-        # find the current position of the card
-        card_row, card_column = card_pos
+        card = self.board[from_row][from_column]
+        if card.is_empty_card():
+            # print(f"Card at position ({from_row}, {from_column}) is empty. Cannot move an empty card.")
+            return -1        
+        
+        # move can be done ->
 
         # set the card to the new/target position
         card.set_position(target_row, target_column)
@@ -280,8 +312,8 @@ class Board:
 
         # remove the card from its old position (set it to an empty card)
         new_empty_card = Card("empty", "0")
-        new_empty_card.set_position(card_row, card_column)
-        self.board[card_row][card_column] = new_empty_card
+        new_empty_card.set_position(from_row, from_column)
+        self.board[from_row][from_column] = new_empty_card
 
         # mark the card as completed if it is in the correct position (ie. is in sequence with the previous card) and the previous card is completed
         # e.g., if the card is 2 of hearts, the previous card should be  of hearts, and it should be completed
@@ -290,7 +322,7 @@ class Board:
         if should_be_prev_card and should_be_prev_card == is_prev_card:
             if is_prev_card and is_prev_card.is_completed:
                 card.set_completed()
-                self.points += int(card.rank)
+                self.cards_completed += 1
 
                 # edge case where the card after this card is in sequence with this card, and therefore should be set as completed as well
                 while True:
@@ -301,22 +333,19 @@ class Board:
                     is_next_card = self.board[target_row][target_column + 1] if target_column < 13 else None
                     if is_next_card and is_next_card == should_be_next_card:
                         is_next_card.set_completed()
-                        self.points += int(is_next_card.rank)
+                        self.cards_completed += 1
                         target_column += 1
                         card = is_next_card
                     else:
                         break
-        return True
+        return self.calculate_points() - points_before_move
     
     def is_win_condition_met(self) -> bool:
         # checks if all non-empty cards are completed (i.e., in the correct position)
-        for r in self.board:
-            for c in r:
-                if not c.is_empty_card() and not c.is_completed:
-                    return False
-        return True
+        # shouldnt need both here, but alas
+        return self.count_completed_rows() == 4 and self.count_completed_columns() == 13
     
-    def number_of_filled_columns(self) -> int:
+    def count_completed_columns(self) -> int:
         completed_columns = 0
         for i in range(13):
             col = [self.board[row][i] for row in range(4)]
@@ -324,6 +353,13 @@ class Board:
             if len(set(ranks)) == 1 and not col[0].is_empty_card():
                 completed_columns += 1
         return completed_columns
+    
+    def count_completed_rows(self) -> int:
+        completed_rows = 0
+        for row in self.board:
+            if row[12].is_completed:
+                completed_rows += 1
+        return completed_rows
 
     def shuffle_board(self):
         deck: list[Card] = []
@@ -377,6 +413,28 @@ class Board:
         self._set_card_positions(new_board)
         self.board = new_board
 
+    def numeric_board(self) -> list[list[int]]:
+        """
+        Returns a numeric representation of the board for AI representation.
+        Empty cards are -1, and other cards are represented by a unique number across suits.
+        """
+        suit_order = list(SUITS.keys())
+        numeric_board: list[list[int]] = []
+
+        for row in self.board:
+            numeric_row: list[int] = []
+            for card in row:
+                if card.is_empty_card():
+                    numeric_row.append(-1)
+                else:
+                    # Get numeric rank with suit offset
+                    suit_index = suit_order.index(card.suit)
+                    rank = int(card.rank) + 13 * suit_index
+                    numeric_row.append(rank)
+            numeric_board.append(numeric_row)
+
+        return numeric_board
+
 class Agent(Protocol):
     def choose_move(self, board: Board, possible_moves: list[tuple[tuple[int, int], Card]]) -> tuple[tuple[int, int], Card]:
         ...
@@ -423,82 +481,90 @@ class HumanAgent(Agent):
     def __str__(self):
         return "Human Agent"
 
-class PlayGame:
-    def __init__(self, agent: Agent, custom_board: Optional[list[list[Card]]] = None) -> None:
-        self.result: tuple[int, bool] = (0, False)
-        self.board = Board()
-        self.agent = agent
+# class PlayGame:
+#     def __init__(self, agent: Agent, custom_board: Optional[list[list[Card]]] = None) -> None:
+#         self.game_over: bool = False
+#         self.result: tuple[int, bool] = (0, False)
+#         self.board = Board()
+#         self.agent = agent
 
-        if custom_board:
-            try:
-                self.board.custom_board(custom_board)
-            except ValueError as e:
-                print(f"Error when setting custom board: {e}")
-                return
+#         if custom_board:
+#             try:
+#                 self.board.custom_board(custom_board)
+#             except ValueError as e:
+#                 print(f"Error when setting custom board: {e}")
+#                 return
             
-        for _ in range(NUMBER_OF_SHUFFLES_ALLOWD):
-            result = self.run_round()
-            if result == "no_moves":
-                # this check is only to avoid extra loop(s) when the game is won before last turn 
-                if self.board.is_win_condition_met():
-                    break
-                if isinstance(self.agent, HumanAgent):
-                    print("No moves left, shuffling...")
-                self.board.shuffle_board()
+#         for _ in range(NUMBER_OF_SHUFFLES_ALLOWD):
+#             result = self.run_round()
+#             if result == "no_moves":
+#                 # this check is only to avoid extra loop(s) when the game is won before last turn 
+#                 if self.board.is_win_condition_met():
+#                     break
+#                 if isinstance(self.agent, HumanAgent):
+#                     print("No moves left, shuffling...")
+#                 self.board.shuffle_board()
 
-        if self.board.is_win_condition_met():
-            self.result = self.board.points, True
-        else:
-            self.result = self.board.points, False
+#         if self.board.is_win_condition_met():
+#             self.result = self.board.cards_completed, True
+#             game_over = True # type: ignore
+#         else:
+#             self.result = self.board.cards_completed, False
+#             game_over = False # type: ignore
 
-    def run_round(self) -> str:
-        while True:
-            if isinstance(self.agent, HumanAgent):
-                print("Current board:")
-                print(self.board)
-                self.print_score()
+#     def run_round(self) -> str:
+#         while True:
+#             if isinstance(self.agent, HumanAgent):
+#                 print("Current board:")
+#                 print(self.board)
+#                 self.print_score()
 
-            possible_moves = self.board.get_possible_moves()
-            if not possible_moves:
-                return "no_moves"
+#             possible_moves = self.board.get_possible_moves()
+#             if not possible_moves:
+#                 return "no_moves"
 
-            # get agent to choose a move
-            target_pos, card_to_move = self.agent.choose_move(self.board, possible_moves)
+#             # get agent to choose a move
+#             target_pos, card_to_move = self.agent.choose_move(self.board, possible_moves)
 
-            # do the move
-            move_result = self.board.move_card(card_to_move, target_pos)
+#             # do the move
+#             move_result = self.board.move_card(card_to_move, target_pos)
             
-            if not move_result: # impossible to happen?
-                print(f"Invalid move: {card_to_move} to {target_pos}. Try again.")
-                continue
+#             if not move_result: # impossible to happen?
+#                 print(f"Invalid move: {card_to_move} to {target_pos}. Try again.")
+#                 continue
 
-    def print_score(self, string: str = "You Have") -> None:
-        POINT_MULTIPLIER = 1
-        POINTS_FOR_FILLED_COLUMN = 0
+#     def reset_game(self) -> None:
+#         self.game_over = False
+#         self.result = (0, False)
+#         self.board = Board()
 
-        score_message = f"{string}: {(self.board.points + (self.board.number_of_filled_columns() - 1) * POINTS_FOR_FILLED_COLUMN) * POINT_MULTIPLIER} Points"
-        print("\n")
-        print("┌" + "─" * (len(score_message) + 6) + "┐")
-        print("│   " + score_message + "   │")
-        print("└" + "─" * (len(score_message) + 6) + "┘")
-        print("\n")
+#     def print_score(self, string: str = "You Have") -> None:
+#         POINT_MULTIPLIER = 1
+#         POINTS_FOR_FILLED_COLUMN = 0
+
+#         score_message = f"{string}: {(self.board.cards_completed + (self.board.number_of_filled_columns() - 1) * POINTS_FOR_FILLED_COLUMN) * POINT_MULTIPLIER} Points"
+#         print("\n")
+#         print("┌" + "─" * (len(score_message) + 6) + "┐")
+#         print("│   " + score_message + "   │")
+#         print("└" + "─" * (len(score_message) + 6) + "┘")
+#         print("\n")
 
 
-scores: list[tuple[int, bool]] = []
-n = 500_000
-games_won: int = 0
+# scores: list[tuple[int, bool]] = []
+# n = 500_000
+# games_won: int = 0
 
-for i in tqdm(range(n), desc="Simulating games"):
-    # agent = HumanAgent()
+# for i in tqdm(range(n), desc="Simulating games"):
+#     # agent = HumanAgent()
     
-    agent = RandomAgent()
-    game = PlayGame(agent)
-    score, did_win = game.result
-    scores.append((score, did_win))
+#     agent = RandomAgent()
+#     game = PlayGame(agent)
+#     score, did_win = game.result
+#     scores.append((score, did_win))
 
 
-with open("scores.csv", "w", newline="") as f:
-    writer = csv.writer(f)
-    writer.writerow(["Score", "Won"])
-    for score in scores:
-        writer.writerow(score)
+# with open("scores.csv", "w", newline="") as f:
+#     writer = csv.writer(f)
+#     writer.writerow(["Score", "Won"])
+#     for score in scores:
+#         writer.writerow(score)
